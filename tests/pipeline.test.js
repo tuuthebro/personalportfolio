@@ -418,3 +418,137 @@ describe("runPipeline", () => {
     expect(result.gold.salesSummary.result.totalRevenue).toBe(0);
   });
 });
+
+/* ══════════════════════════════════════════════════════════════════════════ */
+/* BUG REGRESSION TESTS                                                       */
+/* ══════════════════════════════════════════════════════════════════════════ */
+
+describe("Regression – Bug 1: Silver NaN validation for market_data", () => {
+  function mkMktBronze(raw) {
+    return wrapRecord({ source: "api", table: "market_data", raw });
+  }
+
+  test("string price that is not a number produces a violation", () => {
+    const silver = cleanRecord(mkMktBronze({ ticker: "NVDA", price: "not-a-number" }));
+    expect(silver._clean).toBe(false);
+    expect(silver._violations.some((v) => v.includes("price"))).toBe(true);
+  });
+
+  test("string changePct that is not a number produces a violation", () => {
+    const silver = cleanRecord(mkMktBronze({ ticker: "NVDA", price: "875", changePct: "bad" }));
+    expect(silver._clean).toBe(false);
+    expect(silver._violations.some((v) => v.includes("changePct"))).toBe(true);
+  });
+
+  test("valid numeric strings remain clean", () => {
+    const silver = cleanRecord(mkMktBronze({ ticker: "NVDA", price: "875.50", changePct: "-1.23" }));
+    expect(silver._clean).toBe(true);
+    expect(silver.data.price).toBe(875.50);
+    expect(silver.data.changePct).toBe(-1.23);
+  });
+
+  test("NaN market_data record is excluded from Gold marketSnapshot", () => {
+    const bronze = ingestRecords({
+      source: "api", table: "market_data",
+      records: [
+        { ticker: "NVDA", price: "875", changePct: "2.0", sector: "AI" },
+        { ticker: "BAD",  price: "not-a-number", changePct: "also-bad" }, // violated
+      ],
+    });
+    const silver = cleanRecords(bronze);
+    const clean  = filterClean(silver);
+    expect(clean).toHaveLength(1);
+    expect(clean[0].data.ticker).toBe("NVDA");
+  });
+});
+
+describe("Regression – Bug 2: Gold dominantSentiment respects neutral", () => {
+  function mkNews(records) {
+    const bronze = ingestRecords({ source: "api", table: "news", records });
+    return cleanRecords(bronze);
+  }
+
+  test("neutral dominates when neutral count is highest", () => {
+    const silver = mkNews([
+      { headline: "h1", sentiment: "neutral", tickers: ["MU"] },
+      { headline: "h2", sentiment: "neutral", tickers: ["MU"] },
+      { headline: "h3", sentiment: "neutral", tickers: ["MU"] },
+    ]);
+    const gold = buildNewsSentimentRoll(silver);
+    expect(gold.result.byTicker[0].dominantSentiment).toBe("neutral");
+  });
+
+  test("bearish dominates when bearish > bullish and bearish > neutral", () => {
+    const silver = mkNews([
+      { headline: "h1", sentiment: "bearish", tickers: ["CEG"] },
+      { headline: "h2", sentiment: "bearish", tickers: ["CEG"] },
+      { headline: "h3", sentiment: "neutral", tickers: ["CEG"] },
+    ]);
+    const gold = buildNewsSentimentRoll(silver);
+    expect(gold.result.byTicker[0].dominantSentiment).toBe("bearish");
+  });
+
+  test("bullish dominates when bullish > bearish and bullish > neutral", () => {
+    const silver = mkNews([
+      { headline: "h1", sentiment: "bullish", tickers: ["NVDA"] },
+      { headline: "h2", sentiment: "bullish", tickers: ["NVDA"] },
+      { headline: "h3", sentiment: "bearish", tickers: ["NVDA"] },
+    ]);
+    const gold = buildNewsSentimentRoll(silver);
+    expect(gold.result.byTicker[0].dominantSentiment).toBe("bullish");
+  });
+});
+
+describe("Regression – Bug 3: sectorWeights always sum to 100", () => {
+  test("three equal sectors (each 33.33%) sum to 100", () => {
+    const recs = [
+      { ticker: "A", action: "BUY",  sector: "S1", score: 1 },
+      { ticker: "B", action: "SELL", sector: "S2", score: 1 },
+      { ticker: "C", action: "HOLD", sector: "S3", score: 1 },
+    ];
+    const gold = buildPortfolioMetrics([], recs);
+    const total = gold.result.sectorWeights.reduce((a, s) => a + s.weight, 0);
+    expect(total).toBe(100);
+  });
+
+  test("seven items in five sectors sum to 100", () => {
+    const recs = [
+      { ticker: "A", action: "BUY",   sector: "S1", score: 1 },
+      { ticker: "B", action: "BUY",   sector: "S1", score: 1 },
+      { ticker: "C", action: "BUY",   sector: "S2", score: 1 },
+      { ticker: "D", action: "WATCH", sector: "S3", score: 1 },
+      { ticker: "E", action: "HOLD",  sector: "S4", score: 1 },
+      { ticker: "F", action: "SELL",  sector: "S5", score: 1 },
+      { ticker: "G", action: "HOLD",  sector: "S5", score: 1 },
+    ];
+    const gold = buildPortfolioMetrics([], recs);
+    const total = gold.result.sectorWeights.reduce((a, s) => a + s.weight, 0);
+    expect(total).toBe(100);
+  });
+});
+
+describe("Regression – Bug 6: Bronze ingestFeeds guards against bad input", () => {
+  test("null feeds array returns empty array without throwing", () => {
+    expect(() => ingestFeeds(null)).not.toThrow();
+    expect(ingestFeeds(null)).toEqual([]);
+  });
+
+  test("null feed item produces an error record without throwing", () => {
+    const result = ingestFeeds([null]);
+    expect(result).toHaveLength(1);
+    expect(result[0]._error).toBeTruthy();
+    expect(result[0]._error).toContain("null");
+  });
+
+  test("valid feeds alongside a null item still processes valid feeds", () => {
+    const result = ingestFeeds([
+      { source: "database", table: "sales", records: [{ id: "s1", amount: "100", customerId: "c1", date: "2026-01-01" }] },
+      null,
+    ]);
+    expect(result).toHaveLength(2);
+    const valid = result.filter((r) => r._error === null);
+    const error = result.filter((r) => r._error !== null);
+    expect(valid).toHaveLength(1);
+    expect(error).toHaveLength(1);
+  });
+});

@@ -367,16 +367,21 @@ describe("handleRequest – rate limiting (429)", () => {
   });
 
   test("returns 429 when free-tier exhausted", async () => {
-    registerToken(VALID_TOKEN, VALID_PAYLOAD);
+    /* Use a free-tier token so the rate limiter receives the correct tier  */
+    /* from the authenticated payload (Bug 4 fix: tier comes from the token). */
+    const FREE_TOKEN = "free-tier-limit-test";
+    registerToken(FREE_TOKEN, { sub: "u-free", tier: "free", roles: ["user"], exp: 0 });
     const t0 = Date.now();
-    /* Drain 10 free tokens then one more */
+    const freeReq = {
+      ...makeRequest(),
+      headers:  { authorization: `Bearer ${FREE_TOKEN}` },
+      clientId: "flood-client",
+    };
+    /* Drain all 10 free-tier tokens */
     for (let i = 0; i < 10; i++) {
-      await handleRequest({ ...makeRequest(), tier: "free", clientId: "flood-client" }, { services: mockServices, nowMs: t0 });
+      await handleRequest(freeReq, { services: mockServices, nowMs: t0 });
     }
-    const res = await handleRequest(
-      { ...makeRequest(), tier: "free", clientId: "flood-client" },
-      { services: mockServices, nowMs: t0 }
-    );
+    const res = await handleRequest(freeReq, { services: mockServices, nowMs: t0 });
     expect(res.statusCode).toBe(429);
   });
 });
@@ -467,5 +472,78 @@ describe("handleRequest – routing", () => {
   test("unknown route returns 404", async () => {
     const res = await handleRequest(makeRequest({ path: "/v2/unknown" }), { services: mockServices });
     expect(res.statusCode).toBe(404);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════ */
+/* BUG REGRESSION TESTS                                                       */
+/* ══════════════════════════════════════════════════════════════════════════ */
+
+describe("Regression – Bug 4: tier elevation attack is blocked", () => {
+  test("unauthenticated request with claimed 'premium' tier is still rejected (401)", async () => {
+    /* No token registered – the client claims premium but has no valid token. */
+    const res = await handleRequest(
+      { path: "/v2/users", method: "GET", headers: {}, clientId: "attacker", tier: "premium" },
+      { services: mockServices }
+    );
+    /* Auth runs first; the request must be rejected before rate limiting. */
+    expect(res.statusCode).toBe(401);
+  });
+
+  test("rate limit tier is derived from token, not from request.tier field", async () => {
+    /* Register a free-tier token. The request also sets tier:'premium' – this   */
+    /* should be ignored; rate limiting must use the token's tier ('free').       */
+    const FREE_TOKEN = "tier-elev-test";
+    registerToken(FREE_TOKEN, { sub: "u-free", tier: "free", roles: ["user"], exp: 0 });
+    const t0 = Date.now();
+    const req = {
+      path:     "/v2/users",
+      method:   "GET",
+      headers:  { authorization: `Bearer ${FREE_TOKEN}` },
+      clientId: "tier-elev-client",
+      tier:     "premium", /* attacker's attempt to elevate tier */
+    };
+    for (let i = 0; i < 10; i++) {
+      await handleRequest(req, { services: mockServices, nowMs: t0 });
+    }
+    const res = await handleRequest(req, { services: mockServices, nowMs: t0 });
+    /* Must be throttled at free-tier (10/s) despite the premium claim. */
+    expect(res.statusCode).toBe(429);
+  });
+
+  test("premium token gets premium rate limit (500/s, not 10/s)", async () => {
+    registerToken(VALID_TOKEN, VALID_PAYLOAD); /* VALID_PAYLOAD.tier = 'premium' */
+    const t0 = Date.now();
+    /* Send 11 requests – would be rejected under free tier but allowed under premium */
+    for (let i = 0; i < 11; i++) {
+      const res = await handleRequest(makeRequest(), { services: mockServices, nowMs: t0 });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+});
+
+describe("Regression – Bug 5: concurrent placeOrder and recordPayment produce unique IDs", () => {
+  test("concurrent placeOrder calls produce unique IDs", async () => {
+    const { placeOrder, resetOrders } = await import("../src/services/orderService.js");
+    resetOrders();
+    const orders = await Promise.all([
+      placeOrder({ userId: "u1", ticker: "NVDA", action: "BUY", quantity: 1, price: 875 }),
+      placeOrder({ userId: "u1", ticker: "MU",   action: "BUY", quantity: 1, price: 110 }),
+      placeOrder({ userId: "u1", ticker: "CEG",  action: "BUY", quantity: 1, price: 240 }),
+    ]);
+    const ids = orders.map((o) => o.id);
+    expect(new Set(ids).size).toBe(3); /* all unique */
+  });
+
+  test("concurrent recordPayment calls produce unique IDs", async () => {
+    const { recordPayment, resetPayments } = await import("../src/services/paymentService.js");
+    resetPayments();
+    const payments = await Promise.all([
+      recordPayment({ orderId: "o1", userId: "u1", amount: 1000, currency: "USD", status: "completed", method: "card" }),
+      recordPayment({ orderId: "o2", userId: "u1", amount: 2000, currency: "USD", status: "completed", method: "wire" }),
+      recordPayment({ orderId: "o3", userId: "u2", amount: 3000, currency: "USD", status: "completed", method: "card" }),
+    ]);
+    const ids = payments.map((p) => p.id);
+    expect(new Set(ids).size).toBe(3); /* all unique */
   });
 });

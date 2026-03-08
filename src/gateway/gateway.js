@@ -84,10 +84,28 @@ export async function handleRequest(request, options = {}) {
   } = options;
 
   const clientId = request.clientId ?? request.headers?.["x-client-id"] ?? "anonymous";
-  const tier     = request.tier     ?? "free"; /* resolved from auth payload later */
 
-  /* ── Step 1: Rate Limiting ────────────────────────────────────────────── */
-  const rateResult = checkRateLimit(clientId, tier, nowMs);
+  /* ── Step 1: Authentication ───────────────────────────────────────────── */
+  /* Authentication runs first so that the tier used for rate-limiting is    */
+  /* always derived from the verified token, never from the client request.  */
+  /* This prevents unauthenticated callers from claiming a premium tier to   */
+  /* bypass throttle limits (tier-elevation attack).                         */
+  let authTier = "free";
+  if (!skipAuth) {
+    const authResult = authenticate(request);
+    if (!authResult.valid) {
+      return {
+        statusCode: authResult.statusCode,
+        body:       { error: authResult.message },
+        headers:    {},
+      };
+    }
+    request._authPayload = authResult.payload;
+    authTier = authResult.payload?.tier ?? "free";
+  }
+
+  /* ── Step 2: Rate Limiting ────────────────────────────────────────────── */
+  const rateResult = checkRateLimit(clientId, authTier, nowMs);
   const rateLimitHeaders = {
     "X-RateLimit-Limit":     String(rateResult.limit),
     "X-RateLimit-Remaining": String(rateResult.remaining),
@@ -99,20 +117,6 @@ export async function handleRequest(request, options = {}) {
       body:       { error: rateResult.message, retryAfterMs: rateResult.retryAfterMs },
       headers:    { ...rateLimitHeaders, "Retry-After": String(Math.ceil(rateResult.retryAfterMs / 1000)) },
     };
-  }
-
-  /* ── Step 2: Authentication ───────────────────────────────────────────── */
-  if (!skipAuth) {
-    const authResult = authenticate(request);
-    if (!authResult.valid) {
-      return {
-        statusCode: authResult.statusCode,
-        body:       { error: authResult.message },
-        headers:    rateLimitHeaders,
-      };
-    }
-    /* Update tier from token so rate-limiter next call uses correct tier */
-    request._authPayload = authResult.payload;
   }
 
   /* ── Step 3: Version Resolution ───────────────────────────────────────── */

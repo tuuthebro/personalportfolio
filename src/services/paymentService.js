@@ -10,6 +10,8 @@
 /** @type {Map<string, PaymentRecord>} */
 const PAYMENTS_DB = new Map();
 
+let _paymentSeq = 1;
+
 /**
  * @typedef {object} PaymentRecord
  * @property {string} id
@@ -69,7 +71,7 @@ export async function getPaymentById(id) {
  * @returns {Promise<PaymentRecord>}
  */
 export async function recordPayment(payment) {
-  const id = `p${Date.now()}`;
+  const id = `p${Date.now()}-${_paymentSeq++}`;
   const record = { ...payment, id, createdAt: new Date().toISOString() };
   PAYMENTS_DB.set(id, record);
   return record;

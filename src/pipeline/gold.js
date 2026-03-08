@@ -201,7 +201,12 @@ export function buildNewsSentimentRoll(silverRecords) {
 
   const byTicker = Object.entries(tickerCounts).map(([ticker, counts]) => {
     const total = counts.bullish + counts.bearish + counts.neutral;
-    const dominantSentiment = counts.bullish >= counts.bearish ? "bullish" : "bearish";
+    const dominantSentiment =
+      counts.bullish >= counts.bearish && counts.bullish >= counts.neutral
+        ? "bullish"
+        : counts.bearish >= counts.neutral
+          ? "bearish"
+          : "neutral";
     return { ticker, ...counts, total, dominantSentiment };
   }).sort((a, b) => b.total - a.total);
 
@@ -236,10 +241,19 @@ export function buildPortfolioMetrics(silverRecords, recommendations = []) {
 
   const bySector = groupBy(recommendations, (r) => r.sector ?? "Unknown");
   const total = recommendations.length || 1;
-  const sectorWeights = Object.entries(bySector).map(([sector, recs]) => ({
+
+  /* Largest-remainder method: ensures weights always sum to exactly 100. */
+  const rawEntries = Object.entries(bySector).map(([sector, recs]) => ({
     sector,
-    weight: Math.round((recs.length / total) * 100),
-  })).sort((a, b) => b.weight - a.weight);
+    exact:   (recs.length / total) * 100,
+    floored: Math.floor((recs.length / total) * 100),
+  }));
+  let remainder = 100 - rawEntries.reduce((s, e) => s + e.floored, 0);
+  const sectorWeights = rawEntries
+    .map((e) => ({ ...e, frac: e.exact - e.floored }))
+    .sort((a, b) => b.frac - a.frac)
+    .map((e, i) => ({ sector: e.sector, weight: e.floored + (i < remainder ? 1 : 0) }))
+    .sort((a, b) => b.weight - a.weight);
 
   const topOpportunities = recommendations
     .filter((r) => r.action === "BUY" || r.action === "WATCH")

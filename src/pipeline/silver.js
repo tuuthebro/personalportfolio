@@ -92,6 +92,8 @@ function cleanMarketDataRecord(raw) {
   if (!data.ticker) violations.push("missing: ticker");
   data.price     = data.price     != null ? Number(data.price)     : null;
   data.changePct = data.changePct != null ? Number(data.changePct) : null;
+  if (data.price !== null && isNaN(data.price)) violations.push("invalid: price is not a number");
+  if (data.changePct !== null && isNaN(data.changePct)) violations.push("invalid: changePct is not a number");
   data.volume    = data.volume    ?? null;
   data.marketCap = data.marketCap ?? null;
   return { data, violations };

@@ -116,9 +116,23 @@ export function ingestRecords({ source, table, records }) {
  * @returns {BronzeRecord[]}
  */
 export function ingestFeeds(feeds) {
-  return feeds.flatMap(({ source, table, records }) =>
-    ingestRecords({ source, table, records })
-  );
+  if (!Array.isArray(feeds)) return [];
+  return feeds.flatMap((feed) => {
+    if (!feed || typeof feed !== "object") {
+      return [
+        {
+          _id:          `bronze-unknown-unknown-${Date.now()}-0`,
+          _source:      "unknown",
+          _table:       "unknown",
+          _ingested_at: new Date().toISOString(),
+          _raw:         null,
+          _error:       `Invalid feed item: expected object, got ${feed === null ? "null" : typeof feed}`,
+        },
+      ];
+    }
+    const { source, table, records } = feed;
+    return ingestRecords({ source, table, records });
+  });
 }
 
 /**

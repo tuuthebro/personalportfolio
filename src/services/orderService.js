@@ -10,6 +10,8 @@
 /** @type {Map<string, OrderRecord>} */
 const ORDERS_DB = new Map();
 
+let _orderSeq = 1;
+
 /**
  * @typedef {object} OrderRecord
  * @property {string} id
@@ -70,7 +72,7 @@ export async function getOrderById(id) {
  * @returns {Promise<OrderRecord>}
  */
 export async function placeOrder(order) {
-  const id = `o${Date.now()}`;
+  const id = `o${Date.now()}-${_orderSeq++}`;
   const record = { ...order, id, status: "pending", createdAt: new Date().toISOString() };
   ORDERS_DB.set(id, record);
   return record;
