@@ -1,34 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 
-/* ─── API HELPERS ─── */
-async function aiSearch(systemPrompt, userMsg) {
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 1000,
-        system: systemPrompt,
-        messages: [{ role: "user", content: userMsg }],
-        tools: [{ type: "web_search_20250305", name: "web_search" }],
-      }),
-    });
-    const data = await res.json();
-    const txt = data.content?.filter((b) => b.type === "text").map((b) => b.text).join("") || "";
-    const clean = txt.replace(/```json|```/g, "").trim();
-    const s = clean.indexOf("["), e = clean.lastIndexOf("]");
-    if (s !== -1 && e !== -1) return JSON.parse(clean.substring(s, e + 1));
-    const os = clean.indexOf("{"), oe = clean.lastIndexOf("}");
-    if (os !== -1 && oe !== -1) return JSON.parse(clean.substring(os, oe + 1));
-    return null;
-  } catch (e) { console.error(e); return null; }
-}
-
-const TICKERS = ["NVDA","GOOGL","META","AMZN","AAPL","TEM","SNDK","WDC","STX","MU","PSTG","CEG","GEV","VST","CCJ","NEE","AVGO","ETN","V","UBER"];
-const NAMES = {NVDA:"NVIDIA",GOOGL:"Alphabet",META:"Meta",AMZN:"Amazon",AAPL:"Apple",TEM:"Tempus AI",SNDK:"SanDisk",WDC:"Western Digital",STX:"Seagate",MU:"Micron",PSTG:"Pure Storage",CEG:"Constellation",GEV:"GE Vernova",VST:"Vistra",CCJ:"Cameco",NEE:"NextEra",AVGO:"Broadcom",ETN:"Eaton",V:"Visa",UBER:"Uber"};
-const SECTORS = {NVDA:"AI Infra",GOOGL:"AI Infra",META:"AI Infra",AMZN:"AI Infra",AAPL:"Super Pick",TEM:"AI Infra",SNDK:"Storage",WDC:"Storage",STX:"Storage",MU:"Storage",PSTG:"Storage",CEG:"Power",GEV:"Power",VST:"Power",CCJ:"Power",NEE:"Power",AVGO:"Congress",ETN:"Congress",V:"Super Pick",UBER:"Super Pick"};
-const SCOLORS = {"AI Infra":"#a78bfa","Storage":"#22d3ee","Power":"#fbbf24","Super Pick":"#34d399","Congress":"#fb7185"};
+/* ─── Module imports ─── */
+import { aiSearch } from "./src/data-collection/apiClient.js";
+import {
+  DEFAULT_TICKERS as TICKERS,
+  TICKER_NAMES as NAMES,
+  TICKER_SECTORS as SECTORS,
+  SECTOR_COLORS as SCOLORS,
+} from "./src/data-collection/marketApi.js";
+import { generateRuleBasedRecommendations } from "./src/insights/recommendationEngine.js";
+import RecommendationsPanel from "./src/visualization/RecommendationsPanel.jsx";
 
 /* ─── MAIN APP ─── */
 export default function InsightSocial() {
@@ -38,6 +19,7 @@ export default function InsightSocial() {
   const [news, setNews] = useState([]);
   const [congressTrades, setCongressTrades] = useState([]);
   const [darkPool, setDarkPool] = useState([]);
+  const [recommendations, setRecommendations] = useState([]);
   const [posts, setPosts] = useState([]);
   const [newPost, setNewPost] = useState("");
   const [postTag, setPostTag] = useState("");
@@ -146,6 +128,19 @@ export default function InsightSocial() {
     loadDarkPool();
   }, []);
 
+  /* Regenerate recommendations whenever key data changes */
+  useEffect(() => {
+    if (news.length > 0 || congressTrades.length > 0) {
+      const recs = generateRuleBasedRecommendations({
+        news,
+        stocks,
+        congressTrades,
+        trackedTickers: TICKERS,
+      });
+      setRecommendations(recs);
+    }
+  }, [news, stocks, congressTrades]);
+
   /* ─── USER ACTIONS ─── */
   const handlePost = () => {
     if (!newPost.trim()) return;
@@ -225,6 +220,7 @@ export default function InsightSocial() {
             { id: "feed", icon: "⊡", label: "Feed" },
             { id: "markets", icon: "◎", label: "Markets" },
             { id: "backdoor", icon: "⌘", label: "Backdoor" },
+            { id: "insights", icon: "✦", label: "Insights" },
             { id: "watchlist", icon: "★", label: "Watchlist" },
             { id: "profile", icon: "◉", label: "Profile" },
           ].map((item) => (
@@ -240,6 +236,7 @@ export default function InsightSocial() {
               <span style={{ fontSize: 16, width: 20, textAlign: "center" }}>{item.icon}</span>
               {item.label}
               {item.id === "backdoor" && <span style={{ marginLeft: "auto", width: 6, height: 6, borderRadius: "50%", background: "#ef4444", animation: "pulse 2s infinite" }} />}
+              {item.id === "insights" && recommendations.length > 0 && <span style={{ marginLeft: "auto", fontSize: 8, padding: "1px 5px", borderRadius: 6, background: "#6366f120", color: "#818cf8", fontWeight: 700 }}>{recommendations.length}</span>}
             </button>
           ))}
 
@@ -659,6 +656,18 @@ export default function InsightSocial() {
                   <div style={{ fontSize: 9, color: "#374151", marginTop: 6 }}>{post.time} · {post.likes} likes</div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* ─── INSIGHTS VIEW ─── */}
+          {view === "insights" && (
+            <div style={{ maxWidth: 680, margin: "0 auto", padding: 16 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 800, color: "#f3f4f6", fontFamily: "Outfit", margin: "0 0 4px", letterSpacing: "-0.5px" }}>AI Insights</h2>
+              <p style={{ fontSize: 11, color: "#4b5563", marginBottom: 16 }}>
+                Rule-based recommendations generated from live news, price momentum, and congressional activity.
+                Refresh data to regenerate.
+              </p>
+              <RecommendationsPanel recommendations={recommendations} sectorColors={SCOLORS} />
             </div>
           )}
 

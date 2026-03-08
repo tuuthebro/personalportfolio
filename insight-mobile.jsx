@@ -1,30 +1,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 
-/* ─── API ─── */
-async function aiSearch(sys, msg) {
-  try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, system: sys,
-        messages: [{ role: "user", content: msg }],
-        tools: [{ type: "web_search_20250305", name: "web_search" }] }),
-    });
-    const d = await r.json();
-    const txt = d.content?.filter(b => b.type === "text").map(b => b.text).join("") || "";
-    const c = txt.replace(/```json|```/g, "").trim();
-    const s = c.indexOf("["), e = c.lastIndexOf("]");
-    if (s !== -1 && e !== -1) return JSON.parse(c.substring(s, e + 1));
-    const os = c.indexOf("{"), oe = c.lastIndexOf("}");
-    if (os !== -1 && oe !== -1) return JSON.parse(c.substring(os, oe + 1));
-    return null;
-  } catch (e) { console.error(e); return null; }
-}
+/* ─── Module imports ─── */
+import { aiSearch } from "./src/data-collection/apiClient.js";
+import {
+  DEFAULT_TICKERS as TK,
+  TICKER_NAMES as NM,
+  TICKER_SECTORS as SC,
+  SECTOR_COLORS as CC,
+} from "./src/data-collection/marketApi.js";
+import { generateRuleBasedRecommendations } from "./src/insights/recommendationEngine.js";
+import RecommendationsPanel from "./src/visualization/RecommendationsPanel.jsx";
 
-const TK = ["NVDA","GOOGL","META","AMZN","AAPL","TEM","SNDK","WDC","STX","MU","PSTG","CEG","GEV","VST","CCJ","NEE","AVGO","ETN","V","UBER"];
-const NM = {NVDA:"NVIDIA",GOOGL:"Alphabet",META:"Meta",AMZN:"Amazon",AAPL:"Apple",TEM:"Tempus AI",SNDK:"SanDisk",WDC:"Western Digital",STX:"Seagate",MU:"Micron",PSTG:"Pure Storage",CEG:"Constellation",GEV:"GE Vernova",VST:"Vistra",CCJ:"Cameco",NEE:"NextEra",AVGO:"Broadcom",ETN:"Eaton",V:"Visa",UBER:"Uber"};
-const SC = {NVDA:"AI",GOOGL:"AI",META:"AI",AMZN:"AI",AAPL:"Pick",TEM:"AI",SNDK:"Mem",WDC:"Mem",STX:"Mem",MU:"Mem",PSTG:"Mem",CEG:"Pwr",GEV:"Pwr",VST:"Pwr",CCJ:"Pwr",NEE:"Pwr",AVGO:"Gov",ETN:"Gov",V:"Pick",UBER:"Pick"};
+/* Sector full-label map (mobile-specific display names) */
 const SFL = {NVDA:"AI Infra",GOOGL:"AI Infra",META:"AI Infra",AMZN:"AI Infra",AAPL:"Super Pick",TEM:"AI Infra",SNDK:"Storage",WDC:"Storage",STX:"Storage",MU:"Storage",PSTG:"Storage",CEG:"Power",GEV:"Power",VST:"Power",CCJ:"Power",NEE:"Power",AVGO:"Congress",ETN:"Congress",V:"Super Pick",UBER:"Super Pick"};
-const CC = {AI:"#a78bfa",Mem:"#22d3ee",Pwr:"#fbbf24",Pick:"#34d399",Gov:"#fb7185"};
 const CFL = {"AI Infra":"#a78bfa",Storage:"#22d3ee",Power:"#fbbf24","Super Pick":"#34d399",Congress:"#fb7185"};
 
 export default function App() {
@@ -34,6 +22,7 @@ export default function App() {
   const [news, setNews] = useState([]);
   const [congress, setCongress] = useState([]);
   const [darkPool, setDarkPool] = useState([]);
+  const [recommendations, setRecommendations] = useState([]);
   const [posts, setPosts] = useState([]);
   const [newPost, setNewPost] = useState("");
   const [postTag, setPostTag] = useState("");
@@ -128,6 +117,19 @@ export default function App() {
   }, []);
 
   useEffect(() => { loadPrices(); loadIndices(); loadNews(); loadCongress(); loadDarkPool(); }, []);
+
+  /* Regenerate recommendations whenever key data changes */
+  useEffect(() => {
+    if (news.length > 0 || congress.length > 0) {
+      const recs = generateRuleBasedRecommendations({
+        news,
+        stocks,
+        congressTrades: congress,
+        trackedTickers: TK,
+      });
+      setRecommendations(recs);
+    }
+  }, [news, stocks, congress]);
 
   const refreshAll = () => { loadPrices(); loadIndices(); loadNews(); loadCongress(); loadDarkPool(); };
 
@@ -631,6 +633,17 @@ export default function App() {
             ))}
           </div>
         )}
+
+        {/* ──── INSIGHTS ──── */}
+        {tab === "insights" && (
+          <div style={{ padding: "12px 14px" }}>
+            <div style={{ fontSize: 18, fontWeight: 900, color: "#fafafa", fontFamily: "DM Sans", letterSpacing: "-0.5px", marginBottom: 4 }}>AI Insights</div>
+            <div style={{ fontSize: 11, color: "#52525b", marginBottom: 14 }}>
+              Recommendations from live news, price momentum & congressional signals.
+            </div>
+            <RecommendationsPanel recommendations={recommendations} sectorColors={CC} />
+          </div>
+        )}
       </div>
 
       {/* ═══ COMPOSE FAB ═══ */}
@@ -703,6 +716,7 @@ export default function App() {
             { id: "feed", icon: "⊡", label: "Feed" },
             { id: "markets", icon: "◎", label: "Markets" },
             { id: "backdoor", icon: "⌘", label: "Backdoor" },
+            { id: "insights", icon: "✦", label: "Insights" },
             { id: "profile", icon: "◉", label: "Profile" },
           ].map(t => (
             <button key={t.id} onClick={() => setTab(t.id)} style={{

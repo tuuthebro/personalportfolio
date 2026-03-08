@@ -1,0 +1,22 @@
+{
+  "name": "personalportfolio",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Dynamic real-time portfolio system with live news, market data, and AI-powered recommendations",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --experimental-vm-modules node_modules/.bin/jest --testPathPattern=tests/",
+    "lint": "eslint src/ tests/ --ext .js,.jsx"
+  },
+  "keywords": ["portfolio", "finance", "real-time", "market-data", "ai"],
+  "license": "MIT",
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "jest-environment-node": "^29.7.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "transform": {},
+    "extensionsToTreatAsEsm": [".jsx"]
+  }
+}
